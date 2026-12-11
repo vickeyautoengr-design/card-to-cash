@@ -1,0 +1,25 @@
+# Node / Firebase Functions
+backend/functions/node_modules/
+backend/functions/lib/
+backend/.firebase/
+backend/*-debug.log
+backend/functions/*-debug.log
+
+# Android / Gradle
+android/.gradle/
+android/**/build/
+android/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Firebase client credentials (keep out of public GitHub repos)
+**/google-services*.json
+google-services*.json
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+*.iml
+android/.idea/

@@ -1,0 +1,128 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function adminDocPath() {
+      return /databases/$(database)/documents/admins/$(request.auth.uid);
+    }
+
+    function isActiveAdmin() {
+      return isSignedIn()
+        && exists(adminDocPath())
+        && get(adminDocPath()).data.active == true
+        && (get(adminDocPath()).data.role == 'MAIN_ADMIN' || get(adminDocPath()).data.role == 'STAFF_ADMIN');
+    }
+
+    function isMainAdmin() {
+      return isSignedIn()
+        && exists(adminDocPath())
+        && get(adminDocPath()).data.active == true
+        && get(adminDocPath()).data.role == 'MAIN_ADMIN';
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Customers:
+    // - A customer can read ONLY their own profile (direct referrals are fetched safely via Cloud Function
+    //   without exposing the referred customer's wallet balance, rate, or address).
+    // - Active Admins (Main & Staff) can read customer profiles.
+    // - ALL writes must go through Cloud Functions (server-side validation & atomic updates).
+    match /customers/{uid} {
+      allow read: if isActiveAdmin() || isOwner(uid);
+      allow write: if false;
+    }
+
+    // Referral codes lookup: never exposed directly to clients for listing; resolved via Cloud Functions.
+    match /referralCodes/{code} {
+      allow read: if isActiveAdmin();
+      allow write: if false;
+    }
+
+    match /mobileNumbers/{e164} {
+      allow read: if isActiveAdmin();
+      allow write: if false;
+    }
+
+    // Admins collection:
+    // - An admin can read their own admin record.
+    // - Main Admin can read all admin records.
+    // - Writes only via Cloud Functions (Admin SDK).
+    match /admins/{uid} {
+      allow read: if isOwner(uid) || isMainAdmin();
+      allow write: if false;
+    }
+
+    // Transactions:
+    // - Active Admins can read transactions.
+    // - A customer can read transactions where they are the transacting customer
+    //   OR where they are the direct referrer (to view commission-generating referral transactions).
+    // - Writes only via Cloud Functions.
+    match /transactions/{transactionId} {
+      allow read: if isActiveAdmin()
+        || (isSignedIn() && (resource.data.customerUid == request.auth.uid || resource.data.referrerUid == request.auth.uid));
+      allow write: if false;
+    }
+
+    match /transactionRefs/{refKey} {
+      allow read: if isActiveAdmin();
+      allow write: if false;
+    }
+
+    // Commission Wallet Ledger (immutable):
+    // - Customers can read their own ledger entries.
+    // - Active Admins can read ledger entries.
+    // - Writes only via Cloud Functions.
+    match /walletLedger/{entryId} {
+      allow read: if isActiveAdmin()
+        || (isSignedIn() && resource.data.customerUid == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Cash Withdrawals:
+    // - Customers can read their own withdrawal requests.
+    // - Active Admins can read withdrawal requests.
+    // - Writes only via Cloud Functions.
+    match /withdrawals/{withdrawalId} {
+      allow read: if isActiveAdmin()
+        || (isSignedIn() && resource.data.customerUid == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Commission Rate Audit History (immutable):
+    // - Only Main Admin can read commission rate audit logs (Staff can view permitted reports via Cloud Function or Main Admin).
+    //   Let's allow Active Admins to read for reports, while only Main Admin can change rates via Cloud Function.
+    match /commissionRateAuditLogs/{logId} {
+      allow read: if isMainAdmin();
+      allow write: if false;
+    }
+
+    // Admin & Staff Activity Logs (immutable):
+    match /adminAuditLogs/{logId} {
+      allow read: if isMainAdmin();
+      allow write: if false;
+    }
+
+    // Login Events:
+    match /loginEvents/{eventId} {
+      allow read: if isActiveAdmin();
+      allow write: if false;
+    }
+
+    // Internal system counters: strictly server-only.
+    match /system/{docId} {
+      allow read, write: if false;
+    }
+
+    // Deny everything else by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
